@@ -1,6 +1,6 @@
 {
   "name": "@playcanvas/supersplat-viewer",
-  "version": "1.44.0",
+  "version": "1.44.0-cumuli.1",
   "author": "PlayCanvas <support@playcanvas.com>",
   "homepage": "https://github.com/playcanvas/supersplat-viewer#readme",
   "description": "Viewer for https://superspl.at",
@@ -36,6 +36,7 @@
       "import": "./dist/settings.js"
     },
     "./embed-app": {
+      "types": "./dist/embed-app.d.ts",
       "import": "./dist/embed-app.js"
     }
   },
