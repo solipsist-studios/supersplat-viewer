@@ -1,6 +1,6 @@
 import type { Entity, AppBase } from 'playcanvas';
 
-import { AsogPlayer } from 'animated-sog/playcanvas';
+import { ASOG_CHUNK_GLSL, ASOG_CHUNK_WGSL, AsogPlayer } from 'animated-sog/playcanvas';
 
 import { ClockAnimation } from '../animation/clock-animation';
 import type { Config, Global } from '../types';
@@ -15,6 +15,12 @@ import type { Config, Global } from '../types';
 // 'gsplat' carries the configured one, the same as for those formats.
 //
 // The player needs the engine's unified gsplat renderer and some of its internals (it names PlayCanvas 2.22.6 and later).
+
+// Some Adreno GPUs (seen on a 640) keep only 16 bits of a uint held in a struct member, even a highp one. The engine's
+// `splat.index` is such a member, so on those GPUs every splat past 65535 reads another splat's motion and the clip bursts
+// apart. `splat.uv` is computed before it is stored and stays correct, so the index is rebuilt from it.
+const SPLAT_INDEX_READ = 'int i = int(splat.index);';
+const SPLAT_INDEX_FROM_UV = 'int i = splat.uv.y * int(splatTextureSize) + splat.uv.x;';
 
 const loadAsog = async (
     app: AppBase,
@@ -31,6 +37,14 @@ const loadAsog = async (
     // the viewer looks for the gsplat component on the entity this returns, so that is the player's own entity
     const root = player.entity!;
     root.name = 'gsplat';
+    if (ASOG_CHUNK_GLSL.includes(SPLAT_INDEX_READ)) {
+        root.gsplat!.setWorkBufferModifier({
+            glsl: ASOG_CHUNK_GLSL.replace(SPLAT_INDEX_READ, SPLAT_INDEX_FROM_UV),
+            wgsl: ASOG_CHUNK_WGSL
+        });
+    } else {
+        console.warn('asog: the motion shader changed; check that it no longer reads splat.index on Adreno GPUs');
+    }
     const [x, y, z] = config.sogstRotationDeg ?? [0, 0, 0];
     root.setLocalEulerAngles(x, y, z);
 
