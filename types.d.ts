@@ -95,6 +95,8 @@ declare module '*.wasm' {
 
 // animated-sog ships JavaScript with JSDoc only; this is the part the viewer uses.
 declare module 'animated-sog/playcanvas' {
+    export const ASOG_CHUNK_GLSL: string;
+    export const ASOG_CHUNK_WGSL: string;
     export class AsogPlayer {
         static load(app: pc.AppBase, source: string | URL | Response | Blob | ArrayBuffer | ArrayBufferView, parent: pc.Entity, options?: {
             getTime?: () => number;
