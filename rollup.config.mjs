@@ -324,6 +324,14 @@ const buildGsafDecoderTypes = {
     plugins: [dts()]
 };
 
+// The embed entry bundles the engine at runtime, but its types still name the engine's, so those are imported
+const buildEmbedAppTypes = {
+    input: 'src/embed-app.ts',
+    output: { file: 'dist/embed-app.d.ts', format: 'es' },
+    external: [...engineExternal, /\.html$/, /package\.json$/, /lib\/(gsaf|zstd)\//],
+    plugins: [dts()]
+};
+
 const buildSettingsTypes = {
     input: 'src/settings.ts',
     output: { file: 'dist/settings.d.ts', format: 'es' },
@@ -340,6 +348,7 @@ export default [
     buildEmbedApp,
     buildDistTypes,
     buildViewerTypes,
+    buildEmbedAppTypes,
     buildGsafDecoderTypes,
     buildSettingsTypes
 ];
