@@ -82,7 +82,8 @@ const resolveConfig = (options: CreateViewerOptions): Config => ({
     sogstGpuDecode: options.sogstGpuDecode ?? true,
     sogstRotationDeg: options.sogstRotationDeg,
     animLoopMode: options.animLoopMode,
-    exposeGlobals: options.exposeGlobals ?? false
+    exposeGlobals: options.exposeGlobals ?? false,
+    onInfo: options.onInfo
 });
 
 const createViewer = async (options: CreateViewerOptions): Promise<ViewerHandle> => {
@@ -149,6 +150,7 @@ const createViewer = async (options: CreateViewerOptions): Promise<ViewerHandle>
         camera,
         renderer,
         root,
+        container,
         localize,
         quality
     };
