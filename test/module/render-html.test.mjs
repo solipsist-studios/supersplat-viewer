@@ -17,6 +17,28 @@ const readBootstrap = (document) => {
     return JSON.parse(match[1]);
 };
 
+// Run a document's head script, which turns the bootstrap and the page url into createViewer's
+// options, against just enough of a browser for it, and return those options. Its fetches never
+// settle, so nothing is left to reject once the test ends.
+const resolveOptions = (document, search = '') => {
+    const scripts = [...document.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+    const source = scripts.find((script) => script.includes('window.sse = {'));
+    assert.ok(source, 'head script missing');
+    const bootstrapText = document.match(BOOTSTRAP_BLOCK)[1];
+    const window = {};
+    const browser = {
+        location: { href: `https://example.com/viewer/${search}` },
+        document: { getElementById: () => ({ textContent: bootstrapText }) },
+        Image: class {
+            src = '';
+        },
+        fetch: () => new Promise(() => undefined),
+        window
+    };
+    new Function(...Object.keys(browser), source)(...Object.values(browser));
+    return window.sse.options;
+};
+
 describe('renderViewerHtml', () => {
     it('returns the shipped document unmodified when given no options', () => {
         assert.strictEqual(renderViewerHtml(), html);
@@ -38,6 +60,7 @@ describe('renderViewerHtml', () => {
                 skyboxUrl: 'skybox?id=hash',
                 collisionUrl: 'https://cdn.example.com/hash/v2/scene.voxel.json'
             },
+            title: 'Acme 3D Viewer',
             baseHref: '/s/',
             backgroundColor: [0, 0.5, 1],
             headExtras: '<script data-test="sentry"></script>'
@@ -50,6 +73,8 @@ describe('renderViewerHtml', () => {
             skyboxUrl: 'skybox?id=hash',
             collisionUrl: 'https://cdn.example.com/hash/v2/scene.voxel.json'
         });
+        assert.ok(result.includes('<title>Acme 3D Viewer</title>'));
+        assert.strictEqual(result.match(/<title>/g)?.length, 1);
         assert.ok(result.includes('<base href="/s/">'));
         assert.ok(!result.includes('<base href=""'));
         // components are normalized 0..1, so 0.5 -> 128
@@ -146,6 +171,62 @@ describe('renderViewerHtml', () => {
         assert.doesNotMatch(html, /searchParams\.get\([^)]*\)[^;]*bootstrap\.gsafDecoderUrl/);
     });
 
+    describe('bootstrap flags', () => {
+        const flags = {
+            renderer: 'webgl',
+            ui: false,
+            noanim: true,
+            aa: false,
+            hpr: true,
+            stochastic: 'mobile',
+            budget: 4,
+            framesInFlight: 1,
+            lang: 'de'
+        };
+
+        it('carries the flags through the bootstrap', () => {
+            const result = renderViewerHtml({ bootstrap: { contentUrl: 'scene.sog', flags } });
+            assert.deepStrictEqual(readBootstrap(result).flags, flags);
+        });
+
+        it('hands them to createViewer as the defaults for the document', () => {
+            const options = resolveOptions(renderViewerHtml({ bootstrap: { flags } }));
+            for (const [name, value] of Object.entries(flags)) {
+                assert.strictEqual(options[name], value, name);
+            }
+        });
+
+        it('lets a url param win over them', () => {
+            const document = renderViewerHtml({
+                bootstrap: { flags: { renderer: 'webgpu', aa: false, hpr: true, lang: 'de', budget: 4, noanim: false } }
+            });
+            const options = resolveOptions(document, '?webgl&aa=1&hpr=0&lang=fr&budget=8&noanim');
+            assert.strictEqual(options.renderer, 'webgl');
+            assert.strictEqual(options.aa, true);
+            assert.strictEqual(options.hpr, false);
+            assert.strictEqual(options.lang, 'fr');
+            assert.strictEqual(options.budget, 8);
+            assert.strictEqual(options.noanim, true);
+        });
+
+        it('cannot turn off the window hooks the document publishes', () => {
+            const options = resolveOptions(renderViewerHtml({ bootstrap: { flags: { exposeGlobals: false } } }));
+            assert.strictEqual(options.exposeGlobals, true);
+        });
+
+        it('leaves the shipped document reading its flags from the url alone', () => {
+            const options = resolveOptions(html, '?noui&nofx&stochastic=off');
+            assert.strictEqual(options.ui, false);
+            assert.strictEqual(options.nofx, true);
+            assert.strictEqual(options.stochastic, 'off');
+            // unset in this fork: createViewer picks the renderer, by content and device
+            assert.strictEqual(options.renderer, undefined);
+            // left to createViewer's own defaults
+            assert.strictEqual(options.noanim, undefined);
+            assert.strictEqual(options.lang, undefined);
+        });
+    });
+
     it('keeps both external references when inlining neither', () => {
         const result = renderViewerHtml({ bootstrap: { contentUrl: 'scene.sog' } });
 
@@ -199,6 +280,21 @@ describe('renderViewerHtml', () => {
             assert.strictEqual(result.match(/<base\b/g)?.length, 1);
         });
 
+        it('escapes title so it cannot break out of its element', () => {
+            const result = renderViewerHtml({ title: '</title><script>alert(1)</script><title>' });
+
+            assert.ok(!result.includes('<script>alert(1)</script>'));
+            assert.strictEqual(result.match(/<script/g).length, html.match(/<script/g).length);
+            assert.strictEqual(result.match(/<title>/g)?.length, 1);
+            assert.strictEqual(result.match(/<\/title>/g)?.length, 1);
+        });
+
+        it('escapes ampersands in title and inserts replacement patterns literally', () => {
+            const result = renderViewerHtml({ title: "Fish & Chips $& $' $`" });
+
+            assert.ok(result.includes("<title>Fish &amp; Chips $&amp; $' $`</title>"));
+        });
+
         // Each seam is matched with a non-global regex, so a caller-controlled payload that
         // looks like a seam must not be matched ahead of the real one. Annotation text is
         // user-authored, so settings are the hostile case.
@@ -239,6 +335,15 @@ describe('renderViewerHtml', () => {
             assert.strictEqual(readBootstrap(result).settings.a, '<base href="evil">');
         });
 
+        it('does not let headExtras spoof the title seam', () => {
+            const result = renderViewerHtml({ title: 'Real', headExtras: '<title>Spoof</title>' });
+
+            // the shipped title is replaced, and the caller's markup is left as it was
+            assert.ok(result.includes('<title>Real</title>'));
+            assert.ok(result.includes('<title>Spoof</title>'));
+            assert.ok(result.indexOf('<title>Real</title>') < result.indexOf('<title>Spoof</title>'));
+        });
+
         it('does not let headExtras be mangled by replacement patterns', () => {
             const result = renderViewerHtml({ headExtras: '<script>const a = "$&$\'";</script>' });
 
@@ -264,6 +369,7 @@ describe('renderViewerHtml', () => {
         assert.doesNotThrow(() =>
             renderViewerHtml({
                 bootstrap: { contentUrl: 'scene.sog' },
+                title: 'Scene',
                 baseHref: '/s/',
                 backgroundColor: [0, 0, 0],
                 headExtras: '<meta name="x" />',
