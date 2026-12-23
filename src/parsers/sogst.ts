@@ -93,6 +93,8 @@ type SogstMeta = {
     cov2d_scale?: number[];
     shN?: { bands: number; files: string[] };
     segments?: SogstSegments;
+    /** The clip's soundtrack: one encoded audio file, at the top level in either layout (spec section 4.9). */
+    audio?: { mime: string; files: string[] };
     /** Present only on streamable archives; absent means one monolithic group. */
     streams?: {
         persistent: string;

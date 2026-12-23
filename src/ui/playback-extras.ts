@@ -9,7 +9,7 @@ const minSpeed = 0.1;
 const maxSpeed = 10;
 
 // The transport controls beyond play, pause and the timeline: the loop-mode toggle (loop, bounce,
-// play once) and the playback speed dropdown with its free-form entry field. They drive
+// play once), the speaker of a clip that has a soundtrack, and the playback speed dropdown with its free-form entry field. They drive
 // `state.animationLoopMode` and `state.animationSpeed`, which the camera manager and the 4DGS
 // animations read.
 const initPlaybackExtras = (state: State, events: EventHandler, root: HTMLElement) => {
@@ -21,6 +21,10 @@ const initPlaybackExtras = (state: State, events: EventHandler, root: HTMLElemen
         pingpong: element('loopPingpongSvg'),
         none: element('loopNoneSvg')
     };
+
+    const soundButton = element('sound');
+    const soundOnSvg = element('soundOnSvg');
+    const soundOffSvg = element('soundOffSvg');
 
     const speedButton = element('playbackSpeed');
     const speedMenu = element('playbackSpeedMenu');
@@ -35,6 +39,17 @@ const initPlaybackExtras = (state: State, events: EventHandler, root: HTMLElemen
 
     const onLoopClick = () => {
         state.animationLoopMode = loopModes[(loopModes.indexOf(state.animationLoopMode) + 1) % loopModes.length];
+    };
+
+    const updateSound = () => {
+        soundButton.classList.toggle('sse-hidden', !state.hasSound);
+        soundOnSvg.classList.toggle('sse-hidden', state.muted);
+        soundOffSvg.classList.toggle('sse-hidden', !state.muted);
+        soundButton.setAttribute('aria-pressed', String(state.muted));
+    };
+
+    const onSoundClick = () => {
+        state.muted = !state.muted;
     };
 
     // Trim float noise (1.0500000000000003 to 1.05) so the label stays readable.
@@ -94,15 +109,19 @@ const initPlaybackExtras = (state: State, events: EventHandler, root: HTMLElemen
     };
 
     loopButton.addEventListener('click', onLoopClick);
+    soundButton.addEventListener('click', onSoundClick);
     speedButton.addEventListener('click', onSpeedClick);
     speedInput.addEventListener('change', applyCustomSpeed);
     speedInput.addEventListener('keydown', onSpeedKeydown);
 
     const subscriptions = [
         events.on('animationLoopMode:changed', updateLoopMode),
-        events.on('animationSpeed:changed', updateSpeed)
+        events.on('animationSpeed:changed', updateSpeed),
+        events.on('hasSound:changed', updateSound),
+        events.on('muted:changed', updateSound)
     ];
     updateLoopMode();
+    updateSound();
     updateSpeed();
 
     return {
@@ -112,6 +131,7 @@ const initPlaybackExtras = (state: State, events: EventHandler, root: HTMLElemen
             for (const subscription of subscriptions) subscription.off();
             for (const dispose of presetHandlers) dispose();
             loopButton.removeEventListener('click', onLoopClick);
+            soundButton.removeEventListener('click', onSoundClick);
             speedButton.removeEventListener('click', onSpeedClick);
             speedInput.removeEventListener('change', applyCustomSpeed);
             speedInput.removeEventListener('keydown', onSpeedKeydown);

@@ -113,6 +113,18 @@ const loadSogst = async (
     return data;
 };
 
+// The soundtrack of a complete archive, or null. One that cannot be read is no reason to fail the clip.
+const readSogstAudio = async (buffer: ArrayBuffer): Promise<{ bytes: ArrayBuffer; mime: string } | null> => {
+    const entries = parseZipEntries(buffer);
+    const read = async (name: string | undefined) => {
+        const entry = entries.find((e) => e.filename === name);
+        return entry && (entry.deflated ? await inflateRaw(entry.data) : entry.data);
+    };
+    const { audio } = parseSogstMeta(await read('meta.json'));
+    const bytes = await read(audio?.files?.[0]);
+    return bytes ? { bytes: bytes.slice().buffer, mime: audio.mime } : null;
+};
+
 // Set exact scene bounds from the archive's global means range. The resource
 // is built from empty placeholder data before any splat decodes, so the
 // engine's own bounds describe nothing. The mins and maxs are in the SOG
@@ -133,4 +145,4 @@ const setAabbFromMeta = (meta: SogstMeta, aabb: BoundingBox) => {
     );
 };
 
-export { isSogstArchive, loadSogst, parseSogstMeta, setAabbFromMeta };
+export { isSogstArchive, loadSogst, parseSogstMeta, readSogstAudio, setAabbFromMeta };

@@ -3,7 +3,10 @@ import type { Entity, AppBase } from 'playcanvas';
 import { ASOG_CHUNK_GLSL, ASOG_CHUNK_WGSL, AsogPlayer } from 'animated-sog/playcanvas';
 
 import { ClockAnimation } from '../animation/clock-animation';
+import { readAsogAudio } from '../parsers/asog-audio';
 import type { Config, Global } from '../types';
+
+import { attachClipAudio } from './clip-audio';
 
 // .asog loading: animated-sog's own PlayCanvas player (MIT, github.com/arrival-space/animated-sog, `animated-sog/playcanvas`)
 // decodes the file while it downloads and moves the splats in a work-buffer modifier. It reads its clock from a function, so it
@@ -13,6 +16,9 @@ import type { Config, Global } from '../types';
 // The player stands a clip up with a half turn about z, as TRiGS files are y down. A .sogst or .trigsbin here carries its whole
 // rotation in `sogstRotationDeg` (Studio computes it from the rig), so the player's own turn is undone and the entity named
 // 'gsplat' carries the configured one, the same as for those formats.
+//
+// Its sound is off: it is placed for one speed and one direction, and this viewer has both a speed and a bounce. The file's sound is
+// read on its own and follows the transport like that of a .sogst (clip-audio.ts).
 //
 // The player needs the engine's unified gsplat renderer and some of its internals (it names PlayCanvas 2.22.6 and later).
 
@@ -68,11 +74,16 @@ const loadAsog = async (
     };
     events.once('firstFrame', onFirstFrame);
 
+    let destroyed = false;
     root.once('destroy', () => {
+        destroyed = true;
         detach();
         events.off('firstFrame', onFirstFrame);
         player.destroy();
     });
+    readAsogAudio(config.contentUrl)
+        .then((audio) => audio && !destroyed && attachClipAudio(global, audio.bytes, audio.mime))
+        .catch((err: Error) => console.warn("The clip's sound could not be read; it plays without it.", err));
     return root;
 };
 

@@ -6,8 +6,8 @@ import { enumerateSogstGroups, groupBaseNames, groupFileList } from './sogst-dec
 import type { SogstGroup } from './sogst-decoder';
 
 // Turns a streamed archive's entries, in archive order, into the steps a
-// decoder acts on: the manifest, the SH centroids, each complete group, and
-// each deferred SH labels payload. It decodes nothing and calls nothing; it
+// decoder acts on: the manifest, the soundtrack, the SH centroids, each complete
+// group, and each deferred SH labels payload. It decodes nothing and calls nothing; it
 // only copies the bytes it keeps. Feeding it entries is all a test needs.
 //
 // Alongside each step it hands back the step's cache unit: the run of
@@ -17,6 +17,7 @@ import type { SogstGroup } from './sogst-decoder';
 
 type AssemblerStep =
     | { kind: 'meta'; meta: SogstMeta; monolithic: boolean }
+    | { kind: 'audio'; bytes: Uint8Array<ArrayBuffer>; mime: string }
     | { kind: 'centroids'; bytes: Uint8Array }
     | { kind: 'group'; index: number; group: SogstGroup; files: Map<string, Uint8Array> }
     | { kind: 'labels'; group: SogstGroup; bytes: Uint8Array };
@@ -76,6 +77,12 @@ class SogstGroupAssembler {
         }
         if (this.monolithic) {
             return { step: null, unit: null };
+        }
+        if (name === this.meta.audio?.files?.[0]) {
+            // Kept in the unit, so that a replay of the cache has the sound too.
+            const bytes = data.slice();
+            this.unit.push({ name, offset, bytes: bytes.buffer });
+            return { step: { kind: 'audio', bytes, mime: this.meta.audio.mime }, unit: null };
         }
         if (name === 'shN_centroids.webp') {
             const bytes = data.slice();
