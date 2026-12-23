@@ -101,7 +101,7 @@ type State = {
     animationSpeed: number;
     /** Whether the clip has a soundtrack that this browser can play. */
     hasSound: boolean;
-    /** Silences the clip's soundtrack. A browser starts sound only after the visitor has clicked or typed. */
+    /** Silences the clip's soundtrack. True at the start: a browser starts sound only after the visitor has clicked or typed. */
     muted: boolean;
     /** Whether an AR session can start, or could after reloading into WebGL. */
     hasAR: boolean;

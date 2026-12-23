@@ -3,8 +3,8 @@ import type { Global } from '../types';
 // The soundtrack inside a 4DGS clip (.sogst or .asog). It follows the clip's own clock, `state.animationTime`: the sound at time t is
 // the one that belongs to the picture at t, whatever the transport does. The clip never waits for it.
 //
-// A browser starts sound only after the visitor has clicked or typed somewhere, so the clip begins silent and the sound joins in at
-// the first gesture.
+// A browser starts sound only after the visitor has clicked or typed somewhere, so the clip begins muted. The speaker button turns the
+// sound on, and its click is the gesture the browser wants. A host that clears `muted` itself gets sound from the first gesture on.
 
 // How far (seconds of wall time) sound and picture may be apart before the sound is started again in the right place. Below this
 // nobody notices, and every restart can be heard.

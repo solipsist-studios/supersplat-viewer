@@ -45,7 +45,7 @@ const initPlaybackExtras = (state: State, events: EventHandler, root: HTMLElemen
         soundButton.classList.toggle('sse-hidden', !state.hasSound);
         soundOnSvg.classList.toggle('sse-hidden', state.muted);
         soundOffSvg.classList.toggle('sse-hidden', !state.muted);
-        soundButton.setAttribute('aria-pressed', String(state.muted));
+        soundButton.setAttribute('aria-pressed', String(!state.muted));
     };
 
     const onSoundClick = () => {

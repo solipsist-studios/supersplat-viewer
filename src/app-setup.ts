@@ -745,7 +745,8 @@ const createViewerState = (events: EventHandler, config?: Config): State => {
         animationLoopMode: initialLoopMode(config),
         animationSpeed: 1,
         hasSound: false,
-        muted: false,
+        // browsers allow no sound before a click, so the button shows that it is off and turns it on
+        muted: true,
         hasAR: false,
         hasVR: false,
         canStartAR: false,

@@ -152,7 +152,7 @@ const play = () => {
 };
 ```
 
-A 4DGS clip (`.sogst` or `.asog`) can carry a soundtrack. `hasSound` is true once there is one that the browser can play; it follows the clip's playhead, speed and loops, and is silent while a bounce runs backwards. Browsers start sound only after the visitor has clicked or typed, so the clip begins silent and the sound joins at the first gesture. Set `muted` to silence it. The soundtrack is separate from `soundUrl` in the settings, which plays a file of its own from the first click.
+A 4DGS clip (`.sogst` or `.asog`) can carry a soundtrack. `hasSound` is true once there is one that the browser can play; it follows the clip's playhead, speed and loops, and is silent while a bounce runs backwards. Browsers start sound only after the visitor has clicked or typed, so `muted` is true at the start, and the speaker button turns the sound on. A host can set `muted` to false itself: the sound then plays at once if the visitor has already used the page, or else joins at their first click or key press. The soundtrack is separate from `soundUrl` in the settings, which plays a file of its own from the first click.
 
 An animated splat sequence (a `.gsaf` content url) is the timeline instead: `hasSequence` is true, `hasAnimation`, `animationDuration`, `animationTime`, `animationPaused` and `seek()` describe the sequence's frames, which play in every camera mode, and the camera has no animation of its own, so setting `cameraMode` to `'anim'` is undone. A sequence loops. On WebGL it shows its first frame only and has no timeline.
 
