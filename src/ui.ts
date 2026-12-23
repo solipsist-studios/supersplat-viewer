@@ -576,6 +576,7 @@ const initUI = (
     tooltip.register(dom.play, localize('tooltip.play'), 'top');
     tooltip.register(dom.pause, localize('tooltip.pause'), 'top');
     tooltip.register(element('loopMode'), localize('tooltip.loop-mode'), 'top');
+    tooltip.register(element('sound'), localize('tooltip.sound'), 'top');
     tooltip.register(element('playbackSpeed'), localize('tooltip.playback-speed'), 'top');
     tooltip.register(dom.orbitCamera, localize('tooltip.orbit-camera'), 'top');
     tooltip.register(dom.flyCamera, localize('tooltip.fly-camera'), 'top');

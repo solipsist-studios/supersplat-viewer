@@ -99,6 +99,10 @@ type State = {
     animationLoopMode: LoopMode;
     /** Playback rate multiplier, 1 being real time. */
     animationSpeed: number;
+    /** Whether the clip has a soundtrack that this browser can play. */
+    hasSound: boolean;
+    /** Silences the clip's soundtrack. True at the start: a browser starts sound only after the visitor has clicked or typed. */
+    muted: boolean;
     /** Whether an AR session can start, or could after reloading into WebGL. */
     hasAR: boolean;
     /** Whether a VR session can start, or could after reloading into WebGL. */
@@ -155,6 +159,7 @@ type WritableStateKey =
     | 'gamingControls'
     | 'iceCream'
     | 'animationPaused'
+    | 'muted'
     | 'collisionOverlayEnabled'
     | 'controlsHidden'
     | 'inputEnabled';

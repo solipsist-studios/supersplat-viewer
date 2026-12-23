@@ -2,7 +2,7 @@ import type { AppBase } from 'playcanvas';
 
 import type { SogstMeta } from '../parsers/sogst';
 
-import { loadSogst } from './load-sogst';
+import { loadSogst, readSogstAudio } from './load-sogst';
 import { SerialQueue } from './serial-queue';
 import { FillHistory, gateOpen, gateQuotients, monolithicProgress, streamProgress } from './sogst-buffer-gate';
 import type { GateQuotients } from './sogst-buffer-gate';
@@ -95,6 +95,8 @@ type SogstStreamCallbacks = {
      * splats render with DC colour only until the payload arrives.
      */
     onShReady?: (range: [number, number]) => void;
+    /** The clip's soundtrack arrived: an encoded audio file. It fires at most once, usually before the reveal. */
+    onAudio?: (bytes: ArrayBuffer, mime: string) => void;
 };
 
 type SogstStream = {
@@ -307,6 +309,9 @@ const createSogstDriver = (
                 revealGroupIdx = firstSegment >= 0 ? firstSegment : assembler.groups.length - 1;
                 return;
             }
+            case 'audio':
+                callbacks.onAudio?.(step.bytes.buffer, step.mime);
+                return;
             case 'centroids':
                 decoder!.setCentroids(step.bytes);
                 return;
@@ -492,6 +497,10 @@ const streamSogst = (
                 callbacks.onProgress(Math.min(100, Math.round(70 + p * 0.3)))
             );
             driver.resolveMonolithic(decoded);
+            const audio = await readSogstAudio(buffer);
+            if (audio) {
+                callbacks.onAudio?.(audio.bytes, audio.mime);
+            }
             return buffer;
         }
 

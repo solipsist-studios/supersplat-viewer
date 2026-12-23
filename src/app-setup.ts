@@ -4,9 +4,10 @@ import type { AppBase, EventHandler, GSplatResource, TextureHandler } from 'play
 import { SogstSplatAnimation } from './animation/sogst-splat-animation';
 import { TrigsSplatAnimation } from './animation/trigs-splat-animation';
 import { App } from './app';
+import { attachClipAudio } from './core/clip-audio';
 import { fullFileCacheKey, fullFileKeyPrefix } from './core/fetch-splat-anim-buffer';
 import { loadAsog } from './core/load-asog';
-import { loadSogst, setAabbFromMeta } from './core/load-sogst';
+import { loadSogst, readSogstAudio, setAabbFromMeta } from './core/load-sogst';
 import { setupSplatAnim } from './core/load-splat-anim';
 import { loadTrigsbin } from './core/load-trigsbin';
 import type { TrigsData } from './core/load-trigsbin';
@@ -224,7 +225,13 @@ const loadSogstStreaming = async (
     const stream = open({
         onProgress: progressCallback,
         onReady: sync,
-        onShReady: syncSh
+        onShReady: syncSh,
+        onAudio: (bytes, mime) => {
+            // A replay that failed and fell back to the network hands the sound over a second time.
+            if (!destroyed && !global.state.hasSound) {
+                attachClipAudio(global, bytes, mime);
+            }
+        }
     });
 
     data = await stream.reveal;
@@ -371,6 +378,10 @@ const loadSogstGsplat = async (
     if (cached) {
         console.debug('SOGST full-file cache hit (idb)', cacheKey);
         const data = await loadSogst(app, cached, progressCallback);
+        const audio = await readSogstAudio(cached);
+        if (audio) {
+            attachClipAudio(global, audio.bytes, audio.mime);
+        }
         return setupSogst(app, config, global, data).entity;
     }
     return fromNetwork();
@@ -733,6 +744,9 @@ const createViewerState = (events: EventHandler, config?: Config): State => {
         animationPaused: true,
         animationLoopMode: initialLoopMode(config),
         animationSpeed: 1,
+        hasSound: false,
+        // browsers allow no sound before a click, so the button shows that it is off and turns it on
+        muted: true,
         hasAR: false,
         hasVR: false,
         canStartAR: false,
