@@ -6,6 +6,7 @@
 import type { Entity, EventHandler, AppBase } from 'playcanvas';
 
 import type { CaptureResult } from './capture';
+import type { AvatarPlayer } from './core/load-avatar';
 import type { Localize } from './localization';
 import type { ViewerAssets, ViewerFlags } from './options';
 import type { Quality } from './quality';
@@ -283,6 +284,18 @@ type ViewerHandle = {
      * Never throws; deltas queued before the scene loads apply once it has.
      */
     input(deltas: { rotate?: [number, number]; zoom?: number }): void;
+    /** Names of the face weights the content answers to: the ARKit names of a .cavatar, empty for other content. */
+    readonly faceControls: readonly string[];
+    /**
+     * Drive the face of a .cavatar with ARKit-style weights from 0 to 1, by name. Each call describes the whole face: a
+     * weight left out is 0. Names the avatar does not have are ignored. Throws until an avatar has loaded.
+     */
+    setFaceWeights(weights: Readonly<Record<string, number>>): void;
+    /**
+     * Turn the neck and head of a .cavatar, as (x, y, z, w) rotations in the avatar's own frame (y up, face toward +z).
+     * The head's rotation is relative to the neck. Throws until an avatar has loaded.
+     */
+    setHeadPose(pose: { neck?: [number, number, number, number]; head?: [number, number, number, number] }): void;
     destroy(): void;
 };
 
@@ -305,6 +318,8 @@ type Global = {
     localize: Localize;
     // the budget, renderer and resolution decisions (quality.ts)
     quality: Quality;
+    // drives the loaded .cavatar; null for any other content
+    avatar: AvatarPlayer | null;
 };
 
 export {

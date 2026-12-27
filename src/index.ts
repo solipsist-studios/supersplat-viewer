@@ -152,7 +152,8 @@ const createViewer = async (options: CreateViewerOptions): Promise<ViewerHandle>
         root,
         container,
         localize,
-        quality
+        quality,
+        avatar: null
     };
 
     const disposeCanvas = initCanvas(global);
@@ -285,6 +286,13 @@ const createViewer = async (options: CreateViewerOptions): Promise<ViewerHandle>
 
     const cameraTarget = new Vec3();
 
+    const avatar = () => {
+        if (!global.avatar) {
+            throw new Error('No avatar is loaded: face weights need .cavatar content');
+        }
+        return global.avatar;
+    };
+
     const handle: ViewerHandle = {
         app,
         state,
@@ -323,6 +331,11 @@ const createViewer = async (options: CreateViewerOptions): Promise<ViewerHandle>
             }
             app.renderNextFrame = true;
         },
+        get faceControls() {
+            return global.avatar?.file.controls ?? [];
+        },
+        setFaceWeights: (weights) => avatar().setWeights(weights),
+        setHeadPose: ({ neck = [0, 0, 0, 1], head = [0, 0, 0, 1] }) => avatar().setPose(neck, head),
         destroy: () => viewer.destroy()
     };
 

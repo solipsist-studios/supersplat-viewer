@@ -7,6 +7,7 @@ import { App } from './app';
 import { attachClipAudio } from './core/clip-audio';
 import { fullFileCacheKey, fullFileKeyPrefix } from './core/fetch-splat-anim-buffer';
 import { loadAsog } from './core/load-asog';
+import { loadAvatar } from './core/load-avatar';
 import { loadSogst, readSogstAudio, setAabbFromMeta } from './core/load-sogst';
 import { setupSplatAnim } from './core/load-splat-anim';
 import { loadTrigsbin } from './core/load-trigsbin';
@@ -18,6 +19,7 @@ import { SogstPatchFence, SogstSortFence } from './core/sogst-sort-fence';
 import { installSogstSorter } from './core/sogst-sorter';
 import { replaySogst, streamSogst } from './core/stream-sogst';
 import { isAsogFilename } from './parsers/asog';
+import { isAvatarFilename } from './parsers/avatar';
 import { isSogstFilename } from './parsers/sogst';
 import { isTrigsbinFilename } from './parsers/trigsbin';
 import { readPreferences } from './preferences';
@@ -508,6 +510,11 @@ const loadContent = (
     if (isAsogFilename(filename)) {
         return loadAsog(app, config, global, progressCallback);
     }
+    if (isAvatarFilename(filename)) {
+        return fetchWithProgress(config.contentUrl, progressCallback).then((buffer) =>
+            loadAvatar(app, config, global, buffer, progressCallback)
+        );
+    }
     if (isTrigsbinFilename(filename)) {
         return loadTrigsGsplat(app, config, global, progressCallback);
     }
@@ -523,7 +530,7 @@ const loadContent = (
     return Promise.reject(
         new Error(
             `Unsupported content format '${ext}' (${filename}). ` +
-                'Supported: .ply, .compressed.ply, .sog, .json (meta.json / lod-meta.json), .sogst, .trigsbin, .asog'
+                'Supported: .ply, .compressed.ply, .sog, .json (meta.json / lod-meta.json), .sogst, .trigsbin, .asog, .cavatar'
         )
     );
 };
