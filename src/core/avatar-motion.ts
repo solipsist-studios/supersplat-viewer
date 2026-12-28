@@ -1,7 +1,6 @@
-import { PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, Vec2 } from 'playcanvas';
+import { PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, PIXELFORMAT_RGBA32U, Vec2 } from 'playcanvas';
 import type { Entity, GSplatResource } from 'playcanvas';
 
-import { halfToFloat } from '../parsers/avatar';
 import type { AvatarFile } from '../parsers/avatar';
 
 import { jointTransforms } from './avatar-math';
@@ -10,15 +9,18 @@ import type { AvatarPose } from './avatar-math';
 // GPU evaluation of the .cavatar motion model on the engine's unified gsplat pipeline, by the same mechanism as
 // trigs-motion.ts: the work-buffer modifier moves the splats before the engine sorts them.
 //
-// Two RGBA32F textures have a texel per splat, one RGBA16F texture has five per control row:
+// A texel per splat in two textures, and five per control row in a third:
 //
-//   avatarRest  rest position | first control row       avatarSkin  neck, head weight | control rows | 0
-//   avatarRows  z2.omega | control    z2.nu | dscale.x    z1.omega | dscale.y    z1.nu | dscale.z    dcolor | 0
+//   avatarRest  RGBA32F  rest position | first control row
+//   avatarSkin  RGBA32U  neck, head weight (float bits) | which controls the splat has, a bit each (2 x 32)
+//   avatarRows  RGBA16F  z2.omega | 0    z2.nu | dscale.x    z1.omega | dscale.y    z1.nu | dscale.z    dcolor | 0
 //
-// Only the first texel of a row is read when its control is at 0, so a face at rest costs little. The engine calls the
-// centre, rotation and colour hooks in that order for one splat, so the first evaluates and the others reuse it. A
-// colour-only pass skips the first two, which `avatarDone` covers. Rows are found from `splat.uv`, never from
-// `splat.index`: some Adreno GPUs keep only 16 bits of that (see load-asog.ts).
+// A splat's rows are in the order of their controls, so a row's place is the number of lower bits set. Only the rows
+// whose control is active are read. Looking through all rows for them took 9 ms a frame for 200k splats on an XREAL
+// Aura (cumuli-avatar, docs/results). The engine calls the centre, rotation and colour hooks in that order for one
+// splat, so the first evaluates and the others reuse it. A colour-only pass skips the first two, which `avatarDone`
+// covers. Rows are found from `splat.uv`, never from `splat.index`: some Adreno GPUs keep only 16 bits of that (see
+// load-asog.ts).
 
 const TEXELS_PER_ROW = 5;
 // a row never wraps to the next line of the texture
@@ -27,9 +29,10 @@ const MAX_CONTROLS = 64;
 
 const glslModifyChunk = /* glsl */ `
 uniform highp sampler2D avatarRest;
-uniform highp sampler2D avatarSkin;
+uniform highp usampler2D avatarSkin;
 uniform highp sampler2D avatarRows;
 uniform vec4 avatarWeights[${MAX_CONTROLS / 4}];
+uniform highp uvec2 avatarActive;
 uniform vec3 avatarCentre;
 uniform vec4 avatarNeckTurn;
 uniform vec3 avatarNeckMove;
@@ -42,6 +45,12 @@ vec4 avatarTurn;
 vec3 avatarLogScale;
 vec3 avatarColor;
 
+highp int avatarBits(highp uint v) {
+    v -= (v >> 1u) & 0x55555555u;
+    v = (v & 0x33333333u) + ((v >> 2u) & 0x33333333u);
+    v = (v + (v >> 4u)) & 0x0f0f0f0fu;
+    return int((v * 0x01010101u) >> 24u);
+}
 vec3 avatarRotate(vec4 q, vec3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
@@ -53,20 +62,24 @@ void avatarEval() {
     if (avatarDone) { return; }
     avatarDone = true;
     highp vec4 rest = texelFetch(avatarRest, splat.uv, 0);
-    highp vec4 skin = texelFetch(avatarSkin, splat.uv, 0);
+    highp uvec4 own = texelFetch(avatarSkin, splat.uv, 0);
+    highp vec2 skin = uintBitsToFloat(own.xy);
     highp int first = int(rest.w);
-    int count = int(skin.z);
     vec3 om = vec3(0.0);
     vec3 nu = vec3(0.0);
     avatarLogScale = vec3(0.0);
     avatarColor = vec3(0.0);
-    for (int k = 0; k < count; k++) {
-        highp int row = first + k;
-        ivec2 at = ivec2((row % ${ROWS_PER_LINE}) * ${TEXELS_PER_ROW}, row / ${ROWS_PER_LINE});
-        vec4 a = texelFetch(avatarRows, at, 0);
-        int c = int(a.w + 0.5);
-        float w = avatarWeights[c >> 2][c & 3];
-        if (w > 0.0) {
+    for (int word = 0; word < 2; word++) {
+        highp uint all = own[2 + word];
+        highp uint left = all & avatarActive[word];
+        while (left != 0u) {
+            highp uint below = (left & (~left + 1u)) - 1u;
+            left &= left - 1u;
+            int c = word * 32 + avatarBits(below);
+            highp int row = first + avatarBits(all & below);
+            ivec2 at = ivec2((row % ${ROWS_PER_LINE}) * ${TEXELS_PER_ROW}, row / ${ROWS_PER_LINE});
+            float w = avatarWeights[c >> 2][c & 3];
+            vec4 a = texelFetch(avatarRows, at, 0);
             vec4 b = texelFetch(avatarRows, at + ivec2(1, 0), 0);
             vec4 d = texelFetch(avatarRows, at + ivec2(2, 0), 0);
             vec4 e = texelFetch(avatarRows, at + ivec2(3, 0), 0);
@@ -78,6 +91,7 @@ void avatarEval() {
             avatarLogScale += w * vec3(b.w, d.w, e.w);
             avatarColor += w * f.xyz;
         }
+        first += avatarBits(all);
     }
     float t2 = dot(om, om);
     float t = sqrt(t2);
@@ -114,9 +128,10 @@ void modifySplatColor(vec3 center, inout vec4 color) {
 
 const wgslModifyChunk = /* wgsl */ `
 var avatarRest: texture_2d<uff>;
-var avatarSkin: texture_2d<uff>;
+var avatarSkin: texture_2d<u32>;
 var avatarRows: texture_2d<uff>;
 uniform avatarWeights: array<vec4f, ${MAX_CONTROLS / 4}>;
+uniform avatarActive: vec2u;
 uniform avatarCentre: vec3f;
 uniform avatarNeckTurn: vec4f;
 uniform avatarNeckMove: vec3f;
@@ -140,20 +155,24 @@ fn avatarEval() {
     if (avatarDone) { return; }
     avatarDone = true;
     let rest = textureLoad(avatarRest, splat.uv, 0);
-    let skin = textureLoad(avatarSkin, splat.uv, 0);
-    let first = i32(rest.w);
-    let count = i32(skin.z);
+    let own = textureLoad(avatarSkin, splat.uv, 0);
+    let skin = bitcast<vec2f>(own.xy);
+    var first = i32(rest.w);
     var om = vec3f(0.0);
     var nu = vec3f(0.0);
     avatarLogScale = vec3f(0.0);
     avatarColor = vec3f(0.0);
-    for (var k = 0; k < count; k++) {
-        let row = first + k;
-        let at = vec2i((row % ${ROWS_PER_LINE}) * ${TEXELS_PER_ROW}, row / ${ROWS_PER_LINE});
-        let a = textureLoad(avatarRows, at, 0);
-        let c = i32(a.w + 0.5);
-        let w = uniform.avatarWeights[c >> 2][c & 3];
-        if (w > 0.0) {
+    for (var word = 0; word < 2; word++) {
+        let all = own[2 + word];
+        var left = all & uniform.avatarActive[word];
+        while (left != 0u) {
+            let bit = firstTrailingBit(left);
+            left &= left - 1u;
+            let c = word * 32 + i32(bit);
+            let row = first + i32(countOneBits(all & ((1u << bit) - 1u)));
+            let at = vec2i((row % ${ROWS_PER_LINE}) * ${TEXELS_PER_ROW}, row / ${ROWS_PER_LINE});
+            let w = uniform.avatarWeights[c >> 2][c & 3];
+            let a = textureLoad(avatarRows, at, 0);
             let b = textureLoad(avatarRows, at + vec2i(1, 0), 0);
             let d = textureLoad(avatarRows, at + vec2i(2, 0), 0);
             let e = textureLoad(avatarRows, at + vec2i(3, 0), 0);
@@ -165,6 +184,7 @@ fn avatarEval() {
             avatarLogScale += w * vec3f(b.w, d.w, e.w);
             avatarColor += w * f.xyz;
         }
+        first += i32(countOneBits(all));
     }
     let t2 = dot(om, om);
     let t = sqrt(t2);
@@ -204,23 +224,34 @@ fn modifySplatColor(center: vec3f, color: ptr<function, vec4f>) {
 }
 `;
 
-// Small whole numbers as half floats (control indices, at most 63).
-const HALF_INDEX = (() => {
-    const table = new Uint16Array(MAX_CONTROLS);
-    for (let h = 0; h < 0x7c00; h++) {
-        const v = halfToFloat(h);
-        if (v < MAX_CONTROLS && Number.isInteger(v)) table[v] = h;
+// Which controls each splat has, a bit each, and its rows in the order of those bits.
+const orderRows = (file: AvatarFile) => {
+    const masks = new Uint32Array(file.count * 2);
+    const order = new Uint32Array(file.rows);
+    for (let i = 0; i < file.count; i++) {
+        const [from, to] = [file.start[i], file.start[i + 1]];
+        for (let r = from; r < to; r++) {
+            const c = file.control[r];
+            const word = i * 2 + (c >> 5);
+            const bit = 1 << (c & 31);
+            if (masks[word] & bit) throw new Error(`cavatar: splat ${i} has control ${c} twice`);
+            masks[word] |= bit;
+            let k = r;
+            for (; k > from && file.control[order[k - 1]] > c; k--) order[k] = order[k - 1];
+            order[k] = r;
+        }
     }
-    return table;
-})();
+    return { masks, order };
+};
 
 // The control rows in texture order. Kept apart from the engine so that it can be read on its own.
-const packRows = (file: AvatarFile) => {
+const packRows = (file: AvatarFile, order: Uint32Array) => {
     const width = ROWS_PER_LINE * TEXELS_PER_ROW;
     const height = Math.max(1, Math.ceil(file.rows / ROWS_PER_LINE));
     const data = new Uint16Array(width * height * 4);
-    for (let r = 0; r < file.rows; r++) {
-        const o = r * TEXELS_PER_ROW * 4;
+    for (let i = 0; i < file.rows; i++) {
+        const r = order[i];
+        const o = i * TEXELS_PER_ROW * 4;
         for (let k = 0; k < 3; k++) {
             data[o + k] = file.z2[r * 6 + k];
             data[o + 4 + k] = file.z2[r * 6 + 3 + k];
@@ -229,7 +260,6 @@ const packRows = (file: AvatarFile) => {
             data[o + 16 + k] = file.dcolor[r * 3 + k];
             data[o + 7 + 4 * k] = file.dscale[r * 3 + k];
         }
-        data[o + 3] = HALF_INDEX[file.control[r]];
     }
     return { width, height, data };
 };
@@ -243,12 +273,17 @@ const createAvatarTextures = (resource: GSplatResource, file: AvatarFile) => {
     const streams = resource.streams;
     const dims = streams.textureDimensions;
     const rest = new Float32Array(dims.x * dims.y * 4);
-    const skin = new Float32Array(dims.x * dims.y * 4);
+    const { masks, order } = orderRows(file);
+    const skin = new Uint32Array(dims.x * dims.y * 4);
+    const skinWeights = new Float32Array(skin.buffer);
     for (let i = 0; i < file.count; i++) {
         rest.set([file.xyz[i * 3], file.xyz[i * 3 + 1], file.xyz[i * 3 + 2], file.start[i]], i * 4);
-        skin.set([file.skin[i * 2], file.skin[i * 2 + 1], file.start[i + 1] - file.start[i], 0], i * 4);
+        skinWeights[i * 4] = file.skin[i * 2];
+        skinWeights[i * 4 + 1] = file.skin[i * 2 + 1];
+        skin[i * 4 + 2] = masks[i * 2];
+        skin[i * 4 + 3] = masks[i * 2 + 1];
     }
-    const rows = packRows(file);
+    const rows = packRows(file, order);
     const limit = resource.device.maxTextureSize;
     if (rows.height > limit) {
         throw new Error(
@@ -256,7 +291,7 @@ const createAvatarTextures = (resource: GSplatResource, file: AvatarFile) => {
         );
     }
     streams.textures.set('avatarRest', streams.createTexture('avatarRest', PIXELFORMAT_RGBA32F, dims, rest));
-    streams.textures.set('avatarSkin', streams.createTexture('avatarSkin', PIXELFORMAT_RGBA32F, dims, skin));
+    streams.textures.set('avatarSkin', streams.createTexture('avatarSkin', PIXELFORMAT_RGBA32U, dims, skin));
     streams.textures.set(
         'avatarRows',
         streams.createTexture('avatarRows', PIXELFORMAT_RGBA16F, new Vec2(rows.width, rows.height), rows.data)
@@ -276,7 +311,10 @@ const setAvatarParams = (entity: Entity, file: AvatarFile, weights: Float32Array
     const { qn, tn, qh, th } = jointTransforms(file, pose);
     const packed = new Float32Array(MAX_CONTROLS);
     packed.set(weights);
+    const active = new Uint32Array(2);
+    for (let c = 0; c < weights.length; c++) if (weights[c] > 0) active[c >> 5] |= 1 << (c & 31);
     component.setParameter('avatarWeights[0]', packed);
+    component.setParameter('avatarActive', active);
     component.setParameter('avatarCentre', file.centre);
     component.setParameter('avatarNeckTurn', qn);
     component.setParameter('avatarNeckMove', tn);
