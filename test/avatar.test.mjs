@@ -62,10 +62,16 @@ describe('the avatar model on the CPU', () => {
         }
     });
 
-    it('gives the sorter the same centers', () => {
-        const c = expected.cases.at(-1);
-        const out = new Float32Array(file.count * 3);
-        evalAvatarCenters(file, rows, c.weights, { neck: xyzw(c.neck), head: xyzw(c.head) }, out);
-        near(Array.from(out), c.xyz.flat(), 1e-6, 'centers');
+    it('gives the sorter the same centers, also from its source alone', () => {
+        // a worker gets the function as text, so it must not lean on this module
+        const fromSource = new Function(`return ${evalAvatarCenters.toString()}`)();
+        for (const c of expected.cases) {
+            const joints = jointTransforms(file, { neck: xyzw(c.neck), head: xyzw(c.head) });
+            for (const evaluate of [evalAvatarCenters, fromSource]) {
+                const out = new Float32Array(file.count * 3);
+                evaluate({ ...file, z1: rows.z1, z2: rows.z2 }, c.weights, joints, out);
+                near(Array.from(out), c.xyz.flat(), 1e-6, 'centers');
+            }
+        }
     });
 });

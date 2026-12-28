@@ -1,12 +1,13 @@
 import { Entity, GSplatData, GSplatResource, Vec3 } from 'playcanvas';
 import type { AppBase } from 'playcanvas';
 
-import { halfToFloat, parseAvatar } from '../parsers/avatar';
+import { parseAvatar } from '../parsers/avatar';
 import type { AvatarFile } from '../parsers/avatar';
 import type { Config, Global } from '../types';
 
-import { evalAvatarCenters, REST_POSE } from './avatar-math';
-import type { AvatarPose, AvatarRows, Quat4 } from './avatar-math';
+import { AvatarCenters } from './avatar-centers';
+import { jointTransforms, REST_POSE } from './avatar-math';
+import type { AvatarPose, Quat4 } from './avatar-math';
 import { bindAvatarModifier, createAvatarTextures, setAvatarParams } from './avatar-motion';
 import { inflateRaw, parseZipEntries } from './zip';
 
@@ -61,7 +62,8 @@ class AvatarPlayer {
     private readonly weights: Float32Array;
     private readonly index: Map<string, number>;
     private pose: AvatarPose = REST_POSE;
-    private rows: AvatarRows | null = null;
+    private centers: AvatarCenters | null = null;
+    private stale = false;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private sortedAt = 0;
 
@@ -74,6 +76,7 @@ class AvatarPlayer {
         this.apply();
         entity.once('destroy', () => {
             if (this.timer !== null) clearTimeout(this.timer);
+            this.centers?.destroy();
             if (global.avatar === this) global.avatar = null;
         });
     }
@@ -108,25 +111,27 @@ class AvatarPlayer {
     // On WebGPU the engine sorts what the shader wrote. On WebGL it sorts `resource.centers` on the CPU, which this
     // brings up to date, at a limited rate and once more after the last change.
     private scheduleSort() {
-        if (this.timer !== null) return;
+        this.stale = true;
+        if (this.timer !== null || this.centers?.busy) return;
         const wait = Math.max(0, CENTERS_INTERVAL_MS - (performance.now() - this.sortedAt));
         this.timer = setTimeout(() => {
             this.timer = null;
-            this.sort();
+            this.stale = false;
+            this.sortedAt = performance.now();
+            this.centers ??= new AvatarCenters(
+                this.file,
+                (centers) => this.sort(centers),
+                () => this.stale && this.scheduleSort()
+            );
+            this.centers.request(this.weights, jointTransforms(this.file, this.pose));
         }, wait);
     }
 
-    private sort() {
+    private sort(centers: Float32Array) {
         const resource = this.entity.gsplat?.resource as GSplatResource | undefined;
-        const centers = resource?.centers as Float32Array | undefined;
-        if (!resource || !centers) return;
-        this.rows ??= {
-            z1: Float32Array.from(this.file.z1, halfToFloat),
-            z2: Float32Array.from(this.file.z2, halfToFloat)
-        };
-        evalAvatarCenters(this.file, this.rows, this.weights, this.pose, centers);
+        if (!resource?.centers) return;
+        (resource.centers as Float32Array).set(centers);
         resource.centersVersion++;
-        this.sortedAt = performance.now();
         this.global.app.renderNextFrame = true;
     }
 }

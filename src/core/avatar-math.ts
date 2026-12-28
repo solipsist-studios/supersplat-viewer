@@ -113,26 +113,95 @@ const evalAvatarSplat = (
     return { center, rotation: q.map((v) => v / l) as Quat4, logScale, color };
 };
 
-// The centers of all splats, for a sorter on the CPU. A splat that no active weight or joint moves keeps its rest place.
-const evalAvatarCenters = (
-    file: AvatarFile,
-    rows: AvatarRows,
-    weights: ArrayLike<number>,
-    pose: AvatarPose,
-    out: Float32Array
-) => {
-    const joints = jointTransforms(file, pose);
-    const turned = joints.qn[3] < 1 || joints.qh[3] < 1;
-    for (let i = 0; i < file.count; i++) {
-        let active = turned && file.skin[i * 2] + file.skin[i * 2 + 1] > 0;
-        for (let r = file.start[i]; !active && r < file.start[i + 1]; r++) active = weights[file.control[r]] !== 0;
-        if (active) {
-            out.set(evalAvatarSplat(file, rows, i, weights, joints).center, i * 3);
-        } else {
-            for (let k = 0; k < 3; k++) out[i * 3 + k] = file.xyz[i * 3 + k];
+// What evalAvatarCenters reads of a file, and of a pose.
+type CentersInput = Pick<AvatarFile, 'count' | 'centre' | 'xyz' | 'skin' | 'start' | 'control'> &
+    Pick<AvatarRows, 'z1' | 'z2'>;
+
+// The centers of all splats, for a sorter on the CPU: evalAvatarSplat without the rest and without allocating, as it
+// runs over every splat several times a second. Self-contained, because avatar-centers.ts sends its source to a worker.
+// A splat that no active weight or joint moves keeps its rest place.
+const evalAvatarCenters = (file: CentersInput, weights: ArrayLike<number>, joints: Joints, out: Float32Array) => {
+    const { count, xyz, skin, start, control, z1, z2 } = file;
+    const [cx, cy, cz] = file.centre;
+    const [nx, ny, nz, nw] = joints.qn;
+    const [hx, hy, hz, hw] = joints.qh;
+    const [tnx, tny, tnz] = joints.tn;
+    const [thx, thy, thz] = joints.th;
+    const turned = nw < 1 || hw < 1;
+    // each control's shares of its two twists
+    const a1 = new Float64Array(weights.length);
+    const a2 = new Float64Array(weights.length);
+    for (let c = 0; c < weights.length; c++) {
+        a1[c] = 2 * (1 - weights[c]) * weights[c];
+        a2[c] = weights[c] * weights[c];
+    }
+    for (let i = 0, o = 0; i < count; i++, o += 3) {
+        let x = xyz[o];
+        let y = xyz[o + 1];
+        let z = xyz[o + 2];
+        let ox = 0;
+        let oy = 0;
+        let oz = 0;
+        let vx = 0;
+        let vy = 0;
+        let vz = 0;
+        let moving = false;
+        for (let r = start[i], end = start[i + 1]; r < end; r++) {
+            const b = a2[control[r]];
+            if (b === 0) continue;
+            moving = true;
+            const a = a1[control[r]];
+            const k = r * 6;
+            ox += a * z1[k] + b * z2[k];
+            oy += a * z1[k + 1] + b * z2[k + 1];
+            oz += a * z1[k + 2] + b * z2[k + 2];
+            vx += a * z1[k + 3] + b * z2[k + 3];
+            vy += a * z1[k + 4] + b * z2[k + 4];
+            vz += a * z1[k + 5] + b * z2[k + 5];
         }
+        if (moving) {
+            const t2 = ox * ox + oy * oy + oz * oz;
+            const t = Math.sqrt(t2);
+            const small = t2 < 1e-6;
+            const a = small ? 1 - t2 / 6 : Math.sin(t) / t;
+            const b = small ? 0.5 - t2 / 24 : (1 - Math.cos(t)) / t2;
+            const c = small ? 1 / 6 - t2 / 120 : (t - Math.sin(t)) / (t2 * t);
+            const dx = x - cx;
+            const dy = y - cy;
+            const dz = z - cz;
+            // omega x (a d + b nu) + omega x (omega x (b d + c nu)) + nu
+            const px = b * dx + c * vx;
+            const py = b * dy + c * vy;
+            const pz = b * dz + c * vz;
+            const ux = a * dx + b * vx + oy * pz - oz * py;
+            const uy = a * dy + b * vy + oz * px - ox * pz;
+            const uz = a * dz + b * vz + ox * py - oy * px;
+            x += vx + oy * uz - oz * uy;
+            y += vy + oz * ux - ox * uz;
+            z += vz + ox * uy - oy * ux;
+        }
+        const sn = skin[i * 2];
+        const sh = skin[i * 2 + 1];
+        if (turned && sn + sh > 0) {
+            // v + 2 q x (q x v + w v), for the neck and the head
+            let ax = ny * z - nz * y + nw * x;
+            let ay = nz * x - nx * z + nw * y;
+            let az = nx * y - ny * x + nw * z;
+            const ex = 2 * (ny * az - nz * ay) + tnx;
+            const ey = 2 * (nz * ax - nx * az) + tny;
+            const ez = 2 * (nx * ay - ny * ax) + tnz;
+            ax = hy * z - hz * y + hw * x;
+            ay = hz * x - hx * z + hw * y;
+            az = hx * y - hy * x + hw * z;
+            x += sn * ex + sh * (2 * (hy * az - hz * ay) + thx);
+            y += sn * ey + sh * (2 * (hz * ax - hx * az) + thy);
+            z += sn * ez + sh * (2 * (hx * ay - hy * ax) + thz);
+        }
+        out[o] = x;
+        out[o + 1] = y;
+        out[o + 2] = z;
     }
 };
 
 export { evalAvatarCenters, evalAvatarSplat, jointTransforms, REST_POSE };
-export type { AvatarPose, AvatarRows, Quat4 };
+export type { AvatarPose, AvatarRows, CentersInput, Joints, Quat4 };
