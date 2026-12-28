@@ -87,19 +87,14 @@ const evalAvatarSplat = (
     if (moving) {
         const om = [z[0], z[1], z[2]];
         const nu = [z[3], z[4], z[5]];
-        const t2 = om[0] ** 2 + om[1] ** 2 + om[2] ** 2;
-        const t = Math.sqrt(t2);
-        const small = t2 < 1e-6;
-        const a = small ? 1 - t2 / 6 : Math.sin(t) / t;
-        const b = small ? 0.5 - t2 / 24 : (1 - Math.cos(t)) / t2;
-        const c = small ? 1 / 6 - t2 / 120 : (t - Math.sin(t)) / (t2 * t);
-        const qk = small ? 0.5 - t2 / 48 : Math.sin(t / 2) / t;
-        const wx = cross(om, [x[0] - file.centre[0], x[1] - file.centre[1], x[2] - file.centre[2]]);
-        const wwx = cross(om, wx);
-        const wn = cross(om, nu);
-        const wwn = cross(om, wn);
-        x = x.map((v, k) => v + a * wx[k] + b * wwx[k] + nu[k] + b * wn[k] + c * wwn[k]);
-        q = quatMul([qk * om[0], qk * om[1], qk * om[2], Math.cos(t / 2)], q);
+        const t = Math.hypot(...om);
+        const qk = t < 1e-3 ? 0.5 - (t * t) / 48 : Math.sin(t / 2) / t;
+        const turn: Quat4 = [qk * om[0], qk * om[1], qk * om[2], Math.cos(t / 2)];
+        const pivot = file.pivots[file.group[i]];
+        const arm = pivot ? x.map((v, k) => v - pivot[k]) : [0, 0, 0];
+        const turned = quatRotate(turn, arm);
+        x = x.map((v, k) => v + nu[k] + turned[k] - arm[k]);
+        q = quatMul(turn, q);
     }
     const sn = file.skin[i * 2];
     const sh = file.skin[i * 2 + 1];
@@ -114,21 +109,20 @@ const evalAvatarSplat = (
 };
 
 // What evalAvatarCenters reads of a file, and of a pose.
-type CentersInput = Pick<AvatarFile, 'count' | 'centre' | 'xyz' | 'skin' | 'start' | 'control'> &
+type CentersInput = Pick<AvatarFile, 'count' | 'pivots' | 'group' | 'xyz' | 'skin' | 'start' | 'control'> &
     Pick<AvatarRows, 'z1' | 'z2'>;
 
 // The centers of all splats, for a sorter on the CPU: evalAvatarSplat without the rest and without allocating, as it
 // runs over every splat several times a second. Self-contained, because avatar-centers.ts sends its source to a worker.
 // A splat that no active weight or joint moves keeps its rest place.
 const evalAvatarCenters = (file: CentersInput, weights: ArrayLike<number>, joints: Joints, out: Float32Array) => {
-    const { count, xyz, skin, start, control, z1, z2 } = file;
-    const [cx, cy, cz] = file.centre;
+    const { count, pivots, group, xyz, skin, start, control, z1, z2 } = file;
     const [nx, ny, nz, nw] = joints.qn;
     const [hx, hy, hz, hw] = joints.qh;
     const [tnx, tny, tnz] = joints.tn;
     const [thx, thy, thz] = joints.th;
     const turned = nw < 1 || hw < 1;
-    // each control's shares of its two twists
+    // each control's shares of its two curve points
     const a1 = new Float64Array(weights.length);
     const a2 = new Float64Array(weights.length);
     for (let c = 0; c < weights.length; c++) {
@@ -139,46 +133,51 @@ const evalAvatarCenters = (file: CentersInput, weights: ArrayLike<number>, joint
         let x = xyz[o];
         let y = xyz[o + 1];
         let z = xyz[o + 2];
-        let ox = 0;
-        let oy = 0;
-        let oz = 0;
         let vx = 0;
         let vy = 0;
         let vz = 0;
-        let moving = false;
         for (let r = start[i], end = start[i + 1]; r < end; r++) {
             const b = a2[control[r]];
             if (b === 0) continue;
-            moving = true;
             const a = a1[control[r]];
             const k = r * 6;
-            ox += a * z1[k] + b * z2[k];
-            oy += a * z1[k + 1] + b * z2[k + 1];
-            oz += a * z1[k + 2] + b * z2[k + 2];
             vx += a * z1[k + 3] + b * z2[k + 3];
             vy += a * z1[k + 4] + b * z2[k + 4];
             vz += a * z1[k + 5] + b * z2[k + 5];
         }
-        if (moving) {
-            const t2 = ox * ox + oy * oy + oz * oz;
-            const t = Math.sqrt(t2);
-            const small = t2 < 1e-6;
-            const a = small ? 1 - t2 / 6 : Math.sin(t) / t;
-            const b = small ? 0.5 - t2 / 24 : (1 - Math.cos(t)) / t2;
-            const c = small ? 1 / 6 - t2 / 120 : (t - Math.sin(t)) / (t2 * t);
-            const dx = x - cx;
-            const dy = y - cy;
-            const dz = z - cz;
-            // omega x (a d + b nu) + omega x (omega x (b d + c nu)) + nu
-            const px = b * dx + c * vx;
-            const py = b * dy + c * vy;
-            const pz = b * dz + c * vz;
-            const ux = a * dx + b * vx + oy * pz - oz * py;
-            const uy = a * dy + b * vy + oz * px - ox * pz;
-            const uz = a * dz + b * vz + ox * py - oy * px;
-            x += vx + oy * uz - oz * uy;
-            y += vy + oz * ux - ox * uz;
-            z += vz + ox * uy - oy * ux;
+        x += vx;
+        y += vy;
+        z += vz;
+        const pivot = pivots[group[i]];
+        if (pivot) {
+            let ox = 0;
+            let oy = 0;
+            let oz = 0;
+            for (let r = start[i], end = start[i + 1]; r < end; r++) {
+                const a = a1[control[r]];
+                const b = a2[control[r]];
+                const k = r * 6;
+                ox += a * z1[k] + b * z2[k];
+                oy += a * z1[k + 1] + b * z2[k + 1];
+                oz += a * z1[k + 2] + b * z2[k + 2];
+            }
+            const t = Math.sqrt(ox * ox + oy * oy + oz * oz);
+            if (t > 0) {
+                const s = Math.sin(t / 2) / t;
+                const w = Math.cos(t / 2);
+                ox *= s;
+                oy *= s;
+                oz *= s;
+                const dx = xyz[o] - pivot[0];
+                const dy = xyz[o + 1] - pivot[1];
+                const dz = xyz[o + 2] - pivot[2];
+                const ux = oy * dz - oz * dy + w * dx;
+                const uy = oz * dx - ox * dz + w * dy;
+                const uz = ox * dy - oy * dx + w * dz;
+                x += 2 * (oy * uz - oz * uy);
+                y += 2 * (oz * ux - ox * uz);
+                z += 2 * (ox * uy - oy * ux);
+            }
         }
         const sn = skin[i * 2];
         const sh = skin[i * 2 + 1];

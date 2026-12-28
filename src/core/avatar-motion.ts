@@ -1,4 +1,4 @@
-import { PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, PIXELFORMAT_RGBA32U, Vec2 } from 'playcanvas';
+import { FloatPacking, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, PIXELFORMAT_RGBA32U, Vec2 } from 'playcanvas';
 import type { Entity, GSplatResource } from 'playcanvas';
 
 import type { AvatarFile } from '../parsers/avatar';
@@ -12,7 +12,7 @@ import type { AvatarPose } from './avatar-math';
 // A texel per splat in two textures, and five per control row in a third:
 //
 //   avatarRest  RGBA32F  rest position | first control row
-//   avatarSkin  RGBA32U  neck, head weight (float bits) | which controls the splat has, a bit each (2 x 32)
+//   avatarSkin  RGBA32U  neck, head weight (half floats) | group | which controls the splat has, a bit each (2 x 32)
 //   avatarRows  RGBA16F  z2.omega | 0    z2.nu | dscale.x    z1.omega | dscale.y    z1.nu | dscale.z    dcolor | 0
 //
 // A splat's rows are in the order of their controls, so a row's place is the number of lower bits set. Only the rows
@@ -26,6 +26,7 @@ const TEXELS_PER_ROW = 5;
 // a row never wraps to the next line of the texture
 const ROWS_PER_LINE = 409;
 const MAX_CONTROLS = 64;
+const MAX_GROUPS = 8;
 
 const glslModifyChunk = /* glsl */ `
 uniform highp sampler2D avatarRest;
@@ -33,7 +34,7 @@ uniform highp usampler2D avatarSkin;
 uniform highp sampler2D avatarRows;
 uniform vec4 avatarWeights[${MAX_CONTROLS / 4}];
 uniform highp uvec2 avatarActive;
-uniform vec3 avatarCentre;
+uniform vec4 avatarPivots[${MAX_GROUPS}];
 uniform vec4 avatarNeckTurn;
 uniform vec3 avatarNeckMove;
 uniform vec4 avatarHeadTurn;
@@ -63,7 +64,7 @@ void avatarEval() {
     avatarDone = true;
     highp vec4 rest = texelFetch(avatarRest, splat.uv, 0);
     highp uvec4 own = texelFetch(avatarSkin, splat.uv, 0);
-    highp vec2 skin = uintBitsToFloat(own.xy);
+    highp vec2 skin = unpackHalf2x16(own.x);
     highp int first = int(rest.w);
     vec3 om = vec3(0.0);
     vec3 nu = vec3(0.0);
@@ -93,22 +94,17 @@ void avatarEval() {
         }
         first += avatarBits(all);
     }
-    float t2 = dot(om, om);
-    float t = sqrt(t2);
-    bool small = t2 < 1e-4;
-    float ca = small ? 1.0 - t2 / 6.0 : sin(t) / t;
-    float cb = small ? 0.5 - t2 / 24.0 : (1.0 - cos(t)) / t2;
-    float cc = small ? 1.0 / 6.0 - t2 / 120.0 : (t - sin(t)) / (t2 * t);
-    float qk = small ? 0.5 - t2 / 48.0 : sin(0.5 * t) / t;
-    vec3 wx = cross(om, rest.xyz - avatarCentre);
-    vec3 wn = cross(om, nu);
-    vec3 face = ca * wx + cb * cross(om, wx) + nu + cb * wn + cc * cross(om, wn);
+    float t = length(om);
+    vec4 turn = vec4((t < 1e-2 ? 0.5 - t * t / 48.0 : sin(0.5 * t) / t) * om, cos(0.5 * t));
+    vec4 pivot = avatarPivots[own.y];
+    vec3 arm = pivot.w * (rest.xyz - pivot.xyz);
+    vec3 face = nu + avatarRotate(turn, arm) - arm;
     vec3 x = rest.xyz + face;
     vec3 xn = avatarRotate(avatarNeckTurn, x) + avatarNeckMove;
     vec3 xh = avatarRotate(avatarHeadTurn, x) + avatarHeadMove;
     avatarDisp = face + skin.x * (xn - x) + skin.y * (xh - x);
     vec4 joint = normalize(skin.x * avatarNeckTurn + skin.y * avatarHeadTurn + vec4(0.0, 0.0, 0.0, 1.0 - skin.x - skin.y));
-    avatarTurn = avatarQuatMul(joint, vec4(qk * om, cos(0.5 * t)));
+    avatarTurn = avatarQuatMul(joint, turn);
 }
 
 void modifySplatCenter(inout vec3 center) {
@@ -132,7 +128,7 @@ var avatarSkin: texture_2d<u32>;
 var avatarRows: texture_2d<uff>;
 uniform avatarWeights: array<vec4f, ${MAX_CONTROLS / 4}>;
 uniform avatarActive: vec2u;
-uniform avatarCentre: vec3f;
+uniform avatarPivots: array<vec4f, ${MAX_GROUPS}>;
 uniform avatarNeckTurn: vec4f;
 uniform avatarNeckMove: vec3f;
 uniform avatarHeadTurn: vec4f;
@@ -156,7 +152,7 @@ fn avatarEval() {
     avatarDone = true;
     let rest = textureLoad(avatarRest, splat.uv, 0);
     let own = textureLoad(avatarSkin, splat.uv, 0);
-    let skin = bitcast<vec2f>(own.xy);
+    let skin = unpack2x16float(own.x);
     var first = i32(rest.w);
     var om = vec3f(0.0);
     var nu = vec3f(0.0);
@@ -186,27 +182,19 @@ fn avatarEval() {
         }
         first += i32(countOneBits(all));
     }
-    let t2 = dot(om, om);
-    let t = sqrt(t2);
-    var ca = 1.0 - t2 / 6.0;
-    var cb = 0.5 - t2 / 24.0;
-    var cc = 1.0 / 6.0 - t2 / 120.0;
-    var qk = 0.5 - t2 / 48.0;
-    if (t2 >= 1e-4) {
-        ca = sin(t) / t;
-        cb = (1.0 - cos(t)) / t2;
-        cc = (t - sin(t)) / (t2 * t);
-        qk = sin(0.5 * t) / t;
-    }
-    let wx = cross(om, rest.xyz - uniform.avatarCentre);
-    let wn = cross(om, nu);
-    let face = ca * wx + cb * cross(om, wx) + nu + cb * wn + cc * cross(om, wn);
+    let t = length(om);
+    var qk = 0.5 - t * t / 48.0;
+    if (t >= 1e-2) { qk = sin(0.5 * t) / t; }
+    let turn = vec4f(qk * om, cos(0.5 * t));
+    let pivot = uniform.avatarPivots[own.y];
+    let arm = pivot.w * (rest.xyz - pivot.xyz);
+    let face = nu + avatarRotate(turn, arm) - arm;
     let x = rest.xyz + face;
     let xn = avatarRotate(uniform.avatarNeckTurn, x) + uniform.avatarNeckMove;
     let xh = avatarRotate(uniform.avatarHeadTurn, x) + uniform.avatarHeadMove;
     avatarDisp = face + skin.x * (xn - x) + skin.y * (xh - x);
     let joint = normalize(skin.x * uniform.avatarNeckTurn + skin.y * uniform.avatarHeadTurn + vec4f(0.0, 0.0, 0.0, 1.0 - skin.x - skin.y));
-    avatarTurn = avatarQuatMul(joint, vec4f(qk * om, cos(0.5 * t)));
+    avatarTurn = avatarQuatMul(joint, turn);
 }
 
 fn modifySplatCenter(center: ptr<function, vec3f>) {
@@ -275,11 +263,10 @@ const createAvatarTextures = (resource: GSplatResource, file: AvatarFile) => {
     const rest = new Float32Array(dims.x * dims.y * 4);
     const { masks, order } = orderRows(file);
     const skin = new Uint32Array(dims.x * dims.y * 4);
-    const skinWeights = new Float32Array(skin.buffer);
     for (let i = 0; i < file.count; i++) {
         rest.set([file.xyz[i * 3], file.xyz[i * 3 + 1], file.xyz[i * 3 + 2], file.start[i]], i * 4);
-        skinWeights[i * 4] = file.skin[i * 2];
-        skinWeights[i * 4 + 1] = file.skin[i * 2 + 1];
+        skin[i * 4] = (FloatPacking.float2Half(file.skin[i * 2 + 1]) << 16) | FloatPacking.float2Half(file.skin[i * 2]);
+        skin[i * 4 + 1] = file.group[i];
         skin[i * 4 + 2] = masks[i * 2];
         skin[i * 4 + 3] = masks[i * 2 + 1];
     }
@@ -302,6 +289,16 @@ const bindAvatarModifier = (entity: Entity) => {
     entity.gsplat!.setWorkBufferModifier({ glsl: glslModifyChunk, wgsl: wgslModifyChunk });
 };
 
+// The point each group turns about, with w = 1 where there is one.
+const pivotUniform = (file: AvatarFile) => {
+    if (file.pivots.length > MAX_GROUPS) {
+        throw new Error(`cavatar: ${file.pivots.length} groups; at most ${MAX_GROUPS} are supported`);
+    }
+    const out = new Float32Array(MAX_GROUPS * 4);
+    file.pivots.forEach((p, g) => p && out.set([...p, 1], g * 4));
+    return out;
+};
+
 // Hand the shader a pose. Each parameter marks the work buffer dirty, so only call when something changed.
 const setAvatarParams = (entity: Entity, file: AvatarFile, weights: Float32Array, pose: AvatarPose) => {
     const component = entity.gsplat;
@@ -315,7 +312,7 @@ const setAvatarParams = (entity: Entity, file: AvatarFile, weights: Float32Array
     for (let c = 0; c < weights.length; c++) if (weights[c] > 0) active[c >> 5] |= 1 << (c & 31);
     component.setParameter('avatarWeights[0]', packed);
     component.setParameter('avatarActive', active);
-    component.setParameter('avatarCentre', file.centre);
+    component.setParameter('avatarPivots[0]', pivotUniform(file));
     component.setParameter('avatarNeckTurn', qn);
     component.setParameter('avatarNeckMove', tn);
     component.setParameter('avatarHeadTurn', qh);

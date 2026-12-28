@@ -40,10 +40,10 @@ class AvatarCenters {
             idle();
         };
         this.worker.onerror = (e) => console.error('avatar: the sorter gets no new centers:', e.message);
-        const { count, centre, xyz, skin, start, control } = file;
+        const { count, pivots, group, xyz, skin, start, control } = file;
         const z1 = Float32Array.from(file.z1, halfToFloat);
         const z2 = Float32Array.from(file.z2, halfToFloat);
-        const input: CentersInput = { count, centre, xyz, skin, start, control, z1, z2 };
+        const input: CentersInput = { count, pivots, group, xyz, skin, start, control, z1, z2 };
         this.worker.postMessage(input, [z1.buffer, z2.buffer]);
     }
 

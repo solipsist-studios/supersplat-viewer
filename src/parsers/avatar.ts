@@ -10,7 +10,7 @@
 // This file imports nothing, so the tests can run it in node as it is.
 
 const AVATAR_FORMAT = 'cavatar';
-const AVATAR_VERSION = 1;
+const AVATAR_VERSION = 2;
 
 type AvatarJoints = { neck: [number, number, number]; head: [number, number, number] };
 
@@ -19,8 +19,8 @@ type AvatarFile = {
     rows: number;
     // names of the weights that drive it, in the order `control` indexes
     controls: string[];
-    // the point the twists turn about
-    centre: [number, number, number];
+    // for each value of `group`, the point those splats turn about; null when each turns in place
+    pivots: ([number, number, number] | null)[];
     joints: AvatarJoints;
     xyz: Float32Array;
     quat: Float32Array;
@@ -94,7 +94,7 @@ const parseAvatar = (files: Map<string, Uint8Array>): AvatarFile => {
         count: n,
         rows,
         controls,
-        centre: meta.centre,
+        pivots: (meta.groups as string[]).map((name) => meta.pivots?.[name] ?? null),
         joints: meta.joints,
         xyz: read('xyz', 'f4', 3, n) as Float32Array,
         quat: half('quat', 4),
