@@ -136,6 +136,11 @@ type ViewerFlags = {
      */
     hostInput?: boolean;
     /**
+     * In XR, let the user place, grab and resize the content, and teleport. Default `true`. With `false` the host places
+     * the content entity itself, and no placement prompt shows.
+     */
+    xrHandling?: boolean;
+    /**
      * World-space position of the content entity. Splats are authored at arbitrary origins, so
      * each needs its own adjustment; this also fixes where the content sits relative to the
      * floor in AR (y = 0). Restored when an XR session ends.

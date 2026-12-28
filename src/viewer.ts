@@ -636,7 +636,9 @@ class Viewer {
             this.cameraManager = new CameraManager(global, sceneBound, null, !sequence);
             applyCamera(this.cameraManager.camera);
 
-            this.xr.setGrabTarget(results[0], !this.cameraManager.isObjectExperience);
+            if (config.xrHandling) {
+                this.xr.setGrabTarget(results[0], !this.cameraManager.isObjectExperience);
+            }
 
             // the vr flag's prompt (ui/vr-prompt.ts) can start a session from here on, where
             // startXR waits for the scene to finish loading: the camera is where the session

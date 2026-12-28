@@ -191,6 +191,7 @@ const initXr = (global: Global) => {
     const navigation = parent.script.create(XrNavigation) as unknown as TeleportArcNavigation & {
         validTeleportColor: Color;
         enableTeleport: boolean;
+        enableMove: boolean;
         movementSpeed: number;
         arcWidth: number;
         teleportIndicatorRadius: number;
@@ -434,7 +435,8 @@ const initXr = (global: Global) => {
         holding = !!objectGrab && (!grabMove || xr.type === 'immersive-ar');
         if (objectGrab) objectGrab.enabled = holding;
         if (grabMove) grabMove.enabled = !holding;
-        navigation.enableTeleport = !holding;
+        navigation.enableTeleport = !holding && config.xrHandling;
+        if (!config.xrHandling) navigation.enableMove = false;
         placeAtStart();
         if (groundDisc) groundDisc.visible = !holding && showGrid;
         // without collision, the start stands on the splats' floor in front of the user, picked once

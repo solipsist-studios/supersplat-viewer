@@ -77,6 +77,7 @@ const resolveConfig = (options: CreateViewerOptions): Config => ({
     transparent: options.transparent ?? false,
     embed: options.embed ?? false,
     hostInput: options.hostInput ?? false,
+    xrHandling: options.xrHandling ?? true,
     position: options.position,
     scale: options.scale,
     sogstGpuDecode: options.sogstGpuDecode ?? true,
